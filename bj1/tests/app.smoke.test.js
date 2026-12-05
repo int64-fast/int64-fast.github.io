@@ -294,6 +294,17 @@ setTimeout(() => {
     app.sim.update(2.0);
     window.__BJ1__.updateHud(true);
     console.log('  ✓ door cycle HUD');
+    // 疯狂模式 HUD
+    const normalSim = app.sim;
+    app.sim = new window.__BJ1__.C.Simulator(app.service, { ato: true, crazy: true });
+    window.__BJ1__.updateHud(true);
+    assert.strictEqual(elements['modeBadge'].textContent, 'CRAZY', 'crazy badge missing');
+    assert(elements['modeText'].textContent.includes('疯狂模式'), 'crazy mode text missing');
+    assert(elements['atpStatus'].textContent.includes('疯狂模式'), 'crazy atp status missing');
+    assert.strictEqual(elements['atoState'].textContent, '—', 'crazy ato state should be dash');
+    app.sim = normalSim;
+    window.__BJ1__.updateHud(true);
+    console.log('  ✓ crazy mode HUD');
     // 评分页
     window.__BJ1__.showScore();
     assert(app.reportOpen, 'score report not open');

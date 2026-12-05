@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#070c11">
   <title>北京地铁1号线/八通线 · DKZ4 驾驶模拟</title>
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="./css/style.css">
 </head>
 <body>
   <canvas id="sim-canvas" aria-label="3D 驾驶场景"></canvas>
@@ -378,9 +378,26 @@
             </div>
           </div>
 
+          <div class="field">
+            <label>疯狂模式</label>
+            <div class="toggle-line">
+              <button id="crazyToggle" class="switch" aria-label="疯狂模式"><i></i></button>
+              <span>无 ATP · 无前后车 · 可全速跨站</span>
+            </div>
+            <p class="field-note">关闭全部 ATP 防护与前后车，ATO 不可用；不判漏停，冲过终点站即结束值乘。</p>
+            <div id="crazyMaxRow" class="crazy-max-row disabled">
+              <label for="crazyMaxInput">最大冲高速度</label>
+              <div class="crazy-max-input">
+                <input id="crazyMaxInput" type="number" min="80" max="200" step="5" value="120" inputmode="numeric">
+                <span>km/h</span>
+              </div>
+              <small>超过构造速度 80；接近该值时加速性能每秒随机衰减 0–5%</small>
+            </div>
+          </div>
+
           <button id="startBtn" class="start-btn">
             <span>进入 DKZ4 驾驶室</span>
-            <small>按 ENTER 开始值乘</small>
+            <small id="modeNote">按 ENTER 开始值乘</small>
           </button>
           <div class="start-foot-note">
             键盘 <b>W / S</b> 推手柄 · <b>O</b> 开关门 · <b>SPACE</b> ATO 发车 · <b>E</b> 紧急制动
@@ -549,10 +566,10 @@
     </div>
   </div>
 
-  <script src="vendor/three.min.js"></script>
-  <script src="vendor/GLTFLoader.js"></script>
-  <script src="js/core.js"></script>
-  <script src="js/world.js"></script>
-  <script src="js/app.js"></script>
+  <script src="./vendor/three.min.js"></script>
+  <script src="./vendor/GLTFLoader.js"></script>
+  <script src="./js/core.js"></script>
+  <script src="./js/world.js"></script>
+  <script src="./js/app.js"></script>
 </body>
 </html>

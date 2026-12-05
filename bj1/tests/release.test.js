@@ -67,6 +67,8 @@ refs.forEach(function (ref) {
     assert.fail('不允许绝对地址或外链资源: ' + ref);
   }
   assert.ok(!/^[A-Za-z]:[\\/]/.test(ref), '不允许本地绝对路径: ' + ref);
+  assert.ok(ref.charAt(0) !== '/', '不允许以 / 开头的站点绝对路径（子目录部署会 404）: ' + ref);
+  assert.ok(ref.indexOf('./') === 0, '资源引用必须写成显式相对路径（./...）: ' + ref);
   assert.ok(existsWithExactCase(ref), '引用的文件不存在或大小写不匹配: ' + ref);
 });
 
@@ -89,9 +91,25 @@ assert.ok(existsWithExactCase('dkz4.glb'), '模型必须位于仓库根目录并
 assert.ok(worldJs.indexOf("'./dkz4.glb'") >= 0, '模型必须用相对路径 ./dkz4.glb 加载');
 assert.ok(worldJs.indexOf('assets/models') < 0, 'world.js 不应再引用 assets/models');
 
+/* 5. 子目录部署（如 /bj1/）：不得出现站点绝对路径 ------------------------- */
+const runtimeTexts = [['index.html', indexHtml], ['js/app.js', appJs], ['js/core.js',
+  fs.readFileSync(path.join(root, 'js', 'core.js'), 'utf8')], ['js/world.js', worldJs],
+  ['css/style.css', styleCss]];
+runtimeTexts.forEach(function (pair) {
+  const name = pair[0];
+  const text = pair[1];
+  // 只匹配"字符串字面量里以 / 开头的本地资源路径"，避免误伤注释与正则
+  const absRef = /['"]\/(?:js|css|vendor|assets|dkz4|index)[^'"]*['"]/.exec(text);
+  assert.strictEqual(absRef, null, name + ' 出现站点绝对路径: ' + (absRef && absRef[0]));
+  assert.ok(!/<base\s/i.test(text), name + ' 不应使用 <base> 标签（会破坏相对路径）');
+});
+assert.ok(!/<base\s/i.test(indexHtml), 'index.html 不应设置 <base href>');
+assert.ok(indexHtml.indexOf('./dkz4.glb') >= 0 || worldJs.indexOf("'./dkz4.glb'") >= 0,
+  '模型路径必须是相对路径 ./dkz4.glb');
+
 console.log('Release 0.0.1 deployment test');
 console.log('  ✓ 版本号 ' + releaseTag + '（进入页 + 开始页 + package.json）');
 console.log('  ✓ 点击进入遮罩在场，音频/语音引擎在点击手势内初始化');
-console.log('  ✓ ' + refs.length + ' 个资源引用全部为相对路径且大小写严格匹配');
-console.log('  ✓ 模型 ./dkz4.glb 位于仓库根目录，无后端、无写死域名');
+console.log('  ✓ ' + refs.length + ' 个资源引用全部为 ./ 相对路径，无 / 开头绝对路径，大小写严格匹配');
+console.log('  ✓ 可部署到子目录（/bj1/）与仓库根目录，模型 ./dkz4.glb，无后端、无写死域名');
 console.log('  ✓ release test passed.');

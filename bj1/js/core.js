@@ -587,7 +587,14 @@
     this.doors = 'closed';      // closed | opening | open | closing
     this.doorTimer = 0;
     this.dwellSeconds = 0;
-    this.ato = !!options.ato;
+    this.crazy = !!options.crazy;
+    // 疯狂模式：ATP 防护、前后车、ATO 全部关闭，只保留基本动力学、车门与线路限速
+    this.ato = this.crazy ? false : !!options.ato;
+    // 冲高速度：疯狂模式下超过构造速度的目标速度（80–200 km/h）
+    this.crazyMaxKph = clamp(Number(options.crazyMaxKph) || 120, 80, 200);
+    // 接近冲高速度时每秒随机衰减 0–5% 的牵引性能，形成软上限
+    this.peakDecay = 1;
+    this.peakDecayTimer = 0;
     this.atoDepartAuthorized = false;
     this.eb = false;
     this.ebReason = '';
@@ -614,16 +621,16 @@
     this.lastArrivalDeviation = null;
     this.events = [];
     this.collision = false;
-    this.leader = new LeaderGhost(service, service.headway);
-    this.leaderState = this.leader.getState(0);
+    this.leader = this.crazy ? null : new LeaderGhost(service, service.headway);
+    this.leaderState = this.leader ? this.leader.getState(0) : null;
     this.positionHistory = [{ t: 0, s: this.s, v: 0 }];
     this.lastHistoryTime = 0;
     this.followerState = {
-      active: true,
+      active: !this.crazy,
       s: this.s - this.dir * (VEHICLE.consistLength + 30),
       speed: 0
     };
-    this.followerGap = 30;
+    this.followerGap = this.crazy ? Infinity : 30;
     this.opposingService = null;
     this.opposingGhosts = [];
     this.opposingGhostMaxK = 0;
@@ -657,7 +664,9 @@
     this.buildOpposingStream();
     this.updateFollower();
     this.updateOpposing();
-    this.notify('值乘开始：' + service.routeLabel + '。' + (this.ato ? 'ATO 已激活，等待发车授权。' : 'ATP 监督下人工驾驶。'), 'info');
+    this.notify(this.crazy
+      ? '疯狂模式：ATP 已关闭 · 前后车已清空 · 可全速跨站。'
+      : '值乘开始：' + service.routeLabel + '。' + (this.ato ? 'ATO 已激活，等待发车授权。' : 'ATP 监督下人工驾驶。'), 'info');
     this.recomputeAtp();
   }
 
@@ -731,6 +740,31 @@
   const ATO_STOP_BIAS_M = -0.155;
 
   Simulator.prototype.recomputeAtp = function () {
+    if (this.crazy) {
+      // 疯狂模式：没有任何 ATP 防护，允许速度恒为线路最高速度，也没有追踪目标
+      const cnext = this.getNextStop();
+      const cStationDist = cnext ? this.dir * (cnext.s - this.s) : Infinity;
+      const crazyResult = {
+        vPermKph: this.crazyMaxKph,
+        stationDist: cStationDist,
+        atoStationDist: cStationDist,
+        stationAllowKph: VEHICLE.operatingSpeedKph,
+        leaderGap: Infinity,
+        leaderAllowKph: 999,
+        leaderActive: false,
+        leaderSpeed: 0,
+        targetType: 'none',
+        targetDistance: Infinity,
+        lineLimitKph: this.crazyMaxKph,
+        brakeDistance: brakingDistanceM(this.v * 3.6, VEHICLE.atpServiceDecel),
+        overspeed: this.v * 3.6 - this.crazyMaxKph,
+        atStation: !!this.atStation,
+        disabled: true,
+        crazy: true
+      };
+      this.lastAtp = crazyResult;
+      return crazyResult;
+    }
     const next = this.getNextStop();
     const stationDist = next ? this.dir * (next.s - this.s) : Infinity;
     const atoStationDist = next ? stationDist - ATO_STOP_BIAS_M : Infinity;
@@ -800,10 +834,21 @@
   };
 
   Simulator.prototype.updateLeader = function () {
+    if (this.crazy || !this.leader) {
+      this.leaderState = null;
+      return;
+    }
     this.leaderState = this.leader.getState(this.tripTime);
   };
 
   Simulator.prototype.buildOpposingStream = function () {
+    if (this.crazy) {
+      this.opposingService = null;
+      this.opposingGhostMaxK = 0;
+      this.opposingGhosts = [];
+      this.opposingK = null;
+      return;
+    }
     const opposing = makeService(this.service.periodId, 'large', -this.dir);
     this.opposingService = opposing;
     const headway = this.service.headway;
@@ -855,6 +900,11 @@
    * 同时限制不得越过本车车尾 24m。它提供后车距离与追踪图数据。
    */
   Simulator.prototype.updateFollower = function () {
+    if (this.crazy) {
+      this.followerState = { active: false, s: this.s, speed: 0, gap: Infinity };
+      this.followerGap = Infinity;
+      return;
+    }
     const headway = this.service.headway;
     const localTime = this.tripTime - headway;
     let target;
@@ -889,7 +939,7 @@
    * 对向车流使用完整交路反向运行图，与本车互不干扰。
    */
   Simulator.prototype.updateOpposing = function () {
-    if (!this.opposingService || !this.opposingGhosts.length) {
+    if (this.crazy || !this.opposingService || !this.opposingGhosts.length) {
       this.opposingState = { active: false, s: this.s, speed: 0, gap: Infinity, k: null };
       return;
     }
@@ -1101,6 +1151,10 @@
   };
 
   Simulator.prototype.toggleAto = function () {
+    if (this.crazy) {
+      this.notify('疯狂模式没有 ATO：全程手动驾驶。', 'warning');
+      return false;
+    }
     if (this.eb) {
       this.notify('EB 状态不可切换 ATO。', 'warning');
       return this.ato;
@@ -1150,6 +1204,7 @@
   };
 
   Simulator.prototype.evaluateStop = function (stop) {
+    if (this.crazy) return null;
     if (!stop) return null;
     const key = stop.index + ':' + this.dir + ':' + this.tripCount;
     if (this.recordedKeys[key]) return this.recordedKeys[key];
@@ -1267,8 +1322,25 @@
       return;
     }
     if (d < -40) {
-      this.markMissed(next);
+      if (this.crazy) this.passStation(next);
+      else this.markMissed(next);
     }
+  };
+
+  /**
+   * 疯狂模式跨站：不判漏停、不扣分、不强制停车，只把下一站指针推进。
+   * 冲过终点站时结束值乘（疯狂模式不要求终点对标停车）。
+   */
+  Simulator.prototype.passStation = function (target) {
+    this.nextStopIdx = Math.min(this.nextStopIdx + 1, this.stops.length);
+    if (this.nextStopIdx >= this.stops.length) {
+      this.notify('疯狂模式 · 全速跨过终点站 ' + target.name + '。', 'success', { big: true });
+      this.complete('疯狂模式：全程狂飙，跨过终点站');
+      return;
+    }
+    const next = this.getNextStop();
+    this.notify('疯狂模式 · 跨站通过 ' + target.name + ' · 下一站 ' +
+      (next ? next.name : '终点'), 'info');
   };
 
   /**
@@ -1414,7 +1486,7 @@
     if (this.eb) {
       a = -VEHICLE.emergencyDecel;
     } else {
-      if (this.notch > 0) a += this.tractionAccel();
+      if (this.notch > 0) a += this.tractionAccel() * this.peakDecay;
       if (this.notch < 0) a -= this.serviceBrakeAccel();
       const grade = this.dir * ROUTE.gradient(this.s);
       a -= G * grade;
@@ -1436,7 +1508,23 @@
     }
     let nv = this.v + a * dt;
     if (nv < 0) nv = 0;
-    if (nv > VEHICLE.maxSpeedKph / 3.6) nv = VEHICLE.maxSpeedKph / 3.6;
+    const vCap = (this.crazy ? this.crazyMaxKph : VEHICLE.maxSpeedKph) / 3.6;
+    if (nv > vCap) nv = vCap;
+    if (this.crazy) {
+      // 进入冲高速度的 95% 区间后，牵引性能每秒随机衰减 0–5%；
+      // 掉出该区间则缓慢恢复，于是实际速度会在冲高速度附近上下浮动。
+      const target = this.crazyMaxKph / 3.6;
+      if (this.v >= target * 0.95) {
+        this.peakDecayTimer += dt;
+        while (this.peakDecayTimer >= 1) {
+          this.peakDecayTimer -= 1;
+          this.peakDecay = Math.max(0.05, this.peakDecay * (1 - Math.random() * 0.05));
+        }
+      } else {
+        this.peakDecayTimer = 0;
+        this.peakDecay = Math.min(1, this.peakDecay + dt * 0.6);
+      }
+    }
     const ds = (this.v + nv) * 0.5 * dt;
     const oldS = this.s;
     this.s = clamp(this.s + this.dir * ds, -160, LINE.lengthM + 160);
@@ -1454,6 +1542,13 @@
   };
 
   Simulator.prototype.checkProtection = function (atp, dt) {
+    // 疯狂模式没有 ATP：不报警、不触发 EB、不判定追踪碰撞
+    if (this.crazy) {
+      this.warning = false;
+      this.overspeedActive = false;
+      this.overspeedTimer = 0;
+      return;
+    }
     // EB 已锁闭时不再累计超速统计；等待停车与人工复位。
     if (this.eb) {
       this.warning = false;
@@ -1641,6 +1736,7 @@
       operation: Math.round(operation),
       total: Math.round(total * 10) / 10,
       grade: grade,
+      crazy: this.crazy,
       avgParkingError: parking.average,
       stopCount: parking.count,
       ebCount: this.stats.ebCount,
@@ -1686,6 +1782,11 @@
       time: this.time,
       tripTime: this.tripTime,
       clock: this.getClockText(),
+      crazy: this.crazy,
+      crazyMaxKph: this.crazyMaxKph,
+      gaugeMaxKph: this.crazy ? this.crazyMaxKph : VEHICLE.maxSpeedKph,
+      peakDecay: Math.round(this.peakDecay * 100) / 100,
+      atoAvailable: !this.crazy,
       speedKph: this.v * 3.6,
       vPermKph: atp.vPermKph,
       targetDistance: atp.targetDistance,

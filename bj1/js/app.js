@@ -50,6 +50,8 @@
       type: 'large',
       dir: 1,
       ato: true,
+      crazy: false,
+      crazyMaxKph: 120,
       autoReverse: true
     },
     lastStripKey: '',
@@ -380,15 +382,18 @@
     return 'M ' + a.x.toFixed(2) + ' ' + a.y.toFixed(2) +
       ' A 88 88 0 ' + large + ' 1 ' + b.x.toFixed(2) + ' ' + b.y.toFixed(2);
   }
-  function initGauge() {
+  function initGauge(maxKph) {
+    const max = clamp(Math.ceil((maxKph || 80) / 20) * 20, 80, 200);
+    app.gaugeMax = max;
     $('gaugeTrack').setAttribute('d', arcPath(0, 1));
+    const majorStep = max <= 160 ? 20 : 40;
+    const minorStep = majorStep / 2;
     let ticks = '';
-    for (let i = 0; i <= 8; i++) {
-      const value = i * 10;
-      const deg = 140 + 260 * (value / 80);
+    for (let value = 0; value <= max; value += minorStep) {
+      const deg = 140 + 260 * (value / max);
       const p1 = polar(110, 110, 75, deg);
       const p2 = polar(110, 110, 84, deg);
-      const major = value % 20 === 0;
+      const major = value % majorStep === 0;
       ticks += '<line class="' + (major ? 'major' : '') + '" x1="' + p1.x.toFixed(1) + '" y1="' + p1.y.toFixed(1) +
         '" x2="' + p2.x.toFixed(1) + '" y2="' + p2.y.toFixed(1) + '"></line>';
       if (major) {
@@ -416,8 +421,24 @@
       b.classList.toggle('active', b.dataset.type === app.config.type);
     });
     document.querySelectorAll('#modeToggle .mode-btn').forEach(function (b) {
-      b.classList.toggle('active', (b.dataset.ato === '1') === app.config.ato);
+      b.classList.toggle('active', !app.config.crazy && (b.dataset.ato === '1') === app.config.ato);
+      b.style.opacity = app.config.crazy ? '0.4' : '1';
     });
+    const crazyToggle = $('crazyToggle');
+    crazyToggle.classList.toggle('on', app.config.crazy);
+    const crazyMaxRow = $('crazyMaxRow');
+    if (crazyMaxRow) crazyMaxRow.classList.toggle('disabled', !app.config.crazy);
+    const crazyMaxInput = $('crazyMaxInput');
+    if (crazyMaxInput) {
+      crazyMaxInput.disabled = !app.config.crazy;
+      if (document.activeElement !== crazyMaxInput) crazyMaxInput.value = String(app.config.crazyMaxKph);
+    }
+    const modeNote = $('modeNote');
+    if (modeNote) {
+      modeNote.textContent = app.config.crazy
+        ? '疯狂模式已关闭 ATP / ATO 与前后车，全程手动，可全速跨站；冲出 ' + app.config.crazyMaxKph + ' km/h 前加速性能会随机衰减。'
+        : '按 ENTER 开始值乘';
+    }
     $('smallRouteName').textContent = app.config.period === 'am' ? '公主坟 ⇄ 果园' : '古城 ⇄ 果园';
     $('smallRouteMeta').textContent = app.config.period === 'am'
       ? '工作日早高峰 · 与全程车共线 · 终点自动折返'
@@ -463,7 +484,14 @@
     }
     const mode = e.target.closest('#modeToggle .mode-btn');
     if (mode) {
+      if (app.config.crazy) return;
       app.config.ato = mode.dataset.ato === '1';
+      updateStartUI();
+      return;
+    }
+    if (e.target.closest('#crazyToggle')) {
+      app.config.crazy = !app.config.crazy;
+      if (app.config.crazy) app.config.ato = false;
       updateStartUI();
     }
   }
@@ -510,7 +538,12 @@
     setTimeout(function () {
       try {
         if (!app.world) app.world = W.createWorld(canvas);
-        app.sim = new C.Simulator(service, { ato: app.config.ato });
+        app.sim = new C.Simulator(service, {
+          ato: app.config.ato,
+          crazy: app.config.crazy,
+          crazyMaxKph: app.config.crazyMaxKph
+        });
+        initGauge(app.config.crazy ? app.config.crazyMaxKph : 80);
         app.service = service;
         app.world.setDestination(service.terminalName);
         app.world.setOpposingDestination(service.dir > 0 ? '古城' : '环球度假区');
@@ -825,15 +858,15 @@
     $('routeLine').textContent = svc.originName + ' → ' + svc.terminalName + ' · ' + svc.directionText;
     $('headwayBadge').textContent = svc.headwayText;
     $('periodBadge').textContent = C.PERIODS[svc.periodId].shortLabel;
-    $('modeText').textContent = app.sim.ato ? 'ATO 自动驾驶' : 'ATP 人工驾驶';
-    $('modeBadge').textContent = app.sim.ato ? 'ATO' : 'ATP';
-    $('speedModeText').textContent = app.sim.ato ? 'ATO 自动' : 'ATP 人工';
-    $('atoState').textContent = app.sim.ato ? '开' : '关';
-    $('departHint').textContent = app.sim.ato ? 'ATO' : '手动';
-    $('atoBtn').classList.toggle('active', app.sim.ato);
-    $('atoLamp').classList.toggle('on', app.sim.ato);
-    $('atoLamp').textContent = app.sim.ato ? 'ATO 激活' : 'ATP 人工';
-    $('atoLamp').classList.toggle('warn', !app.sim.ato);
+    $('modeText').textContent = app.sim.crazy ? '疯狂模式 · 无 ATP · 无前后车' : (app.sim.ato ? 'ATO 自动驾驶' : 'ATP 人工驾驶');
+    $('modeBadge').textContent = app.sim.crazy ? 'CRAZY' : (app.sim.ato ? 'ATO' : 'ATP');
+    $('speedModeText').textContent = app.sim.crazy ? '疯狂模式' : (app.sim.ato ? 'ATO 自动' : 'ATP 人工');
+    $('atoState').textContent = app.sim.crazy ? '—' : (app.sim.ato ? '开' : '关');
+    $('departHint').textContent = app.sim.crazy ? '手动' : (app.sim.ato ? 'ATO' : '手动');
+    $('atoBtn').classList.toggle('active', !app.sim.crazy && app.sim.ato);
+    $('atoLamp').classList.toggle('on', !app.sim.crazy && app.sim.ato);
+    $('atoLamp').textContent = app.sim.crazy ? '疯狂模式' : (app.sim.ato ? 'ATO 激活' : 'ATP 人工');
+    $('atoLamp').classList.toggle('warn', app.sim.crazy || !app.sim.ato);
     const stopOrder = app.sim.atStation ? app.sim.atStation.stopIdx : app.sim.nextStopIdx;
     $('stopProgress').textContent = Math.min((Number.isFinite(stopOrder) ? stopOrder : 0) + 1, svc.stops.length) + ' / ' + svc.stops.length + ' 站';
   }
@@ -861,10 +894,11 @@
     setText('periodBadge', period.shortLabel);
 
     // 速度表
-    const speedFrac = clamp(speedKph / 80, 0, 1);
+    const gaugeMax = app.gaugeMax || 80;
+    const speedFrac = clamp(speedKph / gaugeMax, 0, 1);
     $('gaugeArc').setAttribute('d', arcPath(0, Math.max(0.001, speedFrac)));
     $('speedNeedle').setAttribute('transform', 'rotate(' + (140 + 260 * speedFrac).toFixed(2) + ' 110 110)');
-    const atpFrac = clamp(s.vPermKph / 80, 0, 1);
+    const atpFrac = clamp(s.vPermKph / gaugeMax, 0, 1);
     $('atpNeedle').setAttribute('transform', 'rotate(' + (140 + 260 * atpFrac).toFixed(2) + ' 110 110)');
     setText('speedValue', String(Math.round(speedKph)));
     setText('permitValue', String(Math.round(s.vPermKph)));
@@ -875,7 +909,8 @@
     $('atpMark').style.left = '100%';
     let atpText = 'ATP 监控中';
     let atpClass = '';
-    if (s.eb) { atpText = 'EB 已施加 · 停稳复位'; atpClass = 'over'; }
+    if (s.crazy) { atpText = '疯狂模式 · ATP 已关闭'; }
+    else if (s.eb) { atpText = 'EB 已施加 · 停稳复位'; atpClass = 'over'; }
     else if (s.warning) { atpText = 'ATP 超速报警'; atpClass = 'over'; }
     else if (s.atStation) { atpText = '站台停车 · 允许速度 0'; }
     else if (atp.targetType === 'leader' && atp.leaderGap < 260) { atpText = '追踪制动曲线'; }
@@ -896,9 +931,9 @@
     doorLamp.className = 'lamp ' + (s.doors === 'closed' ? 'on' : (s.doors === 'open' ? 'warn' : ''));
     $('holdLamp').classList.toggle('on', !!s.parkingHold && s.speedKph < 1);
     $('holdLamp').textContent = s.parkingHold && s.speedKph < 1 ? '保持制动' : '牵引/滑行';
-    $('atoLamp').classList.toggle('on', s.ato);
-    $('atoLamp').classList.toggle('warn', !s.ato);
-    $('atoLamp').textContent = s.ato ? 'ATO 激活' : 'ATP 人工';
+    $('atoLamp').classList.toggle('on', !s.crazy && s.ato);
+    $('atoLamp').classList.toggle('warn', s.crazy || !s.ato);
+    $('atoLamp').textContent = s.crazy ? '疯狂模式' : (s.ato ? 'ATO 激活' : 'ATP 人工');
 
     // 评分
     const score = s.score;
@@ -920,17 +955,19 @@
     $('barOperation').style.background = barColor(score.operation);
 
     // 右侧控制
-    setText('modeBadge', s.ato ? 'ATO' : 'ATP');
-    setText('modeText', s.ato
-      ? (s.atoScheduleLimited ? 'ATO 自动驾驶 · 按图控速/惰行' : 'ATO 自动驾驶')
-      : 'ATP 人工驾驶');
-    setText('speedModeText', s.ato
-      ? (s.atoScheduleLimited ? 'ATO 按图控速' : 'ATO 自动')
-      : 'ATP 人工');
-    setText('atoState', s.ato ? '开' : '关');
-    setText('departHint', s.ato ? 'ATO' : '手动');
-    $('atoBtn').classList.toggle('active', s.ato);
-    $('atoBtn').classList.toggle('on', s.ato);
+    setText('modeBadge', s.crazy ? 'CRAZY' : (s.ato ? 'ATO' : 'ATP'));
+    setText('modeText', s.crazy
+      ? '疯狂模式 · 无 ATP · 无前后车'
+      : (s.ato
+        ? (s.atoScheduleLimited ? 'ATO 自动驾驶 · 按图控速/惰行' : 'ATO 自动驾驶')
+        : 'ATP 人工驾驶'));
+    setText('speedModeText', s.crazy
+      ? '疯狂模式'
+      : (s.ato ? (s.atoScheduleLimited ? 'ATO 按图控速' : 'ATO 自动') : 'ATP 人工'));
+    setText('atoState', s.crazy ? '—' : (s.ato ? '开' : '关'));
+    setText('departHint', s.crazy ? '手动' : (s.ato ? 'ATO' : '手动'));
+    $('atoBtn').classList.toggle('active', !s.crazy && s.ato);
+    $('atoBtn').classList.toggle('on', !s.crazy && s.ato);
     $('serviceType').textContent = s.service.def.label;
     $('terminalName').textContent = s.service.terminalName;
     $('routeLine').textContent = s.service.originName + ' → ' + s.service.terminalName + ' · ' + s.service.directionText;
@@ -1073,8 +1110,8 @@
     const atp = s.atp;
     // 保持占位，具体值已在 updateHud 设置；这里处理动态 class
     const modeBadge = $('modeBadge');
-    modeBadge.classList.toggle('manual', !s.ato);
-    modeBadge.textContent = s.ato ? 'ATO' : 'ATP';
+    modeBadge.classList.toggle('manual', s.crazy || !s.ato);
+    modeBadge.textContent = s.crazy ? 'CRAZY' : (s.ato ? 'ATO' : 'ATP');
   }
 
   function updateRouteStrip(s) {
@@ -1279,7 +1316,9 @@
     $('reportGrade').style.background = score.total >= 88
       ? 'linear-gradient(145deg,#7ce9aa,#38b67a)'
       : (score.total >= 70 ? 'linear-gradient(145deg,#f7d06f,#cf9a2e)' : 'linear-gradient(145deg,#ff8d81,#c23a30)');
-    $('reportTitle').textContent = score.grade === 'S' || score.grade === 'A' ? '优秀值乘' : '值乘结束';
+    $('reportTitle').textContent = score.crazy
+      ? '疯狂模式 · 值乘结束'
+      : (score.grade === 'S' || score.grade === 'A' ? '优秀值乘' : '值乘结束');
     $('reportReason').textContent = report.reason + ' · ' + report.clock;
     $('reportTotal').textContent = String(Math.round(score.total));
     const bar = function (id, v) { $(id).style.width = v + '%'; };
@@ -1669,6 +1708,13 @@
         enterSimulator();
       });
     }
+    $('start-screen').addEventListener('change', function (e) {
+      if (!e.target.closest('#crazyMaxInput')) return;
+      const raw = parseFloat(e.target.value);
+      const value = Number.isFinite(raw) ? raw : 120;
+      app.config.crazyMaxKph = Math.min(200, Math.max(80, Math.round(value / 5) * 5));
+      updateStartUI();
+    });
     $('start-screen').addEventListener('click', function (e) {
       onStartConfigClick(e);
       if (e.target.closest('#startBtn')) startRun();

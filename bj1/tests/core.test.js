@@ -495,4 +495,95 @@ test('ATO 提前发车时按图降速：任何车站都不会提前超过 5 秒'
   assert.strictEqual(sim.stats.overspeedEvents, 0);
 });
 
+console.log('\n疯狂模式');
+test('疯狂模式关闭 ATP / 前后车 / ATO，满牵引不触发 EB', () => {
+  const svc = Core.makeService('am', 'large', 1);
+  const sim = new Core.Simulator(svc, { ato: true, crazy: true });
+  assert.strictEqual(sim.crazy, true);
+  assert.strictEqual(sim.ato, false);
+  assert.strictEqual(sim.leader, null);
+  assert.strictEqual(sim.leaderState, null);
+  assert.strictEqual(sim.followerState.active, false);
+  assert.strictEqual(sim.opposingService, null);
+  assert.strictEqual(sim.lastAtp.crazy, true);
+  assert.strictEqual(sim.lastAtp.leaderGap, Infinity);
+  assert.strictEqual(sim.lastAtp.leaderActive, false);
+  assert.strictEqual(sim.lastAtp.lineLimitKph, sim.crazyMaxKph);
+  // 满牵引 8 分钟：应当连续跨过多个站，且没有超速 EB、没有漏停判定
+  sim.setHandle(4);
+  let t = 0;
+  while (t < 480 && !sim.completed) {
+    sim.update(0.1);
+    t += 0.1;
+  }
+  assert.strictEqual(sim.eb, false);
+  assert(sim.nextStopIdx > 3, 'should have passed several stations, got ' + sim.nextStopIdx);
+  assert.strictEqual(sim.stats.missedStops, 0);
+  assert.strictEqual(sim.stats.overspeedEvents, 0);
+});
+test('疯狂模式跨过终点站即结束，且不判漏停扣分', () => {
+  const svc = Core.makeService('am', 'large', 1);
+  const sim = new Core.Simulator(svc, { ato: false, crazy: true });
+  sim.atStation = null;           // 已经在区间运行
+  sim.parkingHold = false;
+  sim.nextStopIdx = sim.stops.length - 1;
+  sim.s = sim.stops[sim.nextStopIdx].s - 50;
+  sim.v = 10;
+  sim.setHandle(4);
+  let t = 0;
+  while (t < 40 && !sim.completed) {
+    sim.update(0.1);
+    t += 0.1;
+  }
+  assert.strictEqual(sim.completed, true, 'should finish after passing terminal');
+  const score = sim.getScore();
+  assert.strictEqual(score.crazy, true);
+  assert.strictEqual(score.parking, 100);
+  assert.strictEqual(score.missedStops, 0);
+});
+
+test('疯狂模式全程满牵引可一路跨站跑完 35 站', () => {
+  const svc = Core.makeService('am', 'large', 1);
+  const sim = new Core.Simulator(svc, { ato: false, crazy: true });
+  sim.setHandle(4);
+  while (sim.time < 4000 && !sim.completed) {
+    sim.update(0.1);
+  }
+  assert.strictEqual(sim.completed, true, 'never completed, s=' + sim.s.toFixed(0));
+  assert.strictEqual(sim.nextStopIdx, sim.stops.length);
+  assert.strictEqual(sim.stats.missedStops, 0);
+  assert.strictEqual(sim.eb, false);
+  assert(sim.stats.maxSpeedKph > 70, 'should reach line speed, got ' + sim.stats.maxSpeedKph);
+});
+
+test('疯狂模式按冲高速度封顶，接近时牵引性能随机衰减', () => {
+  const svc = Core.makeService('pm', 'small', 1);
+  const sim = new Core.Simulator(svc, { ato: false, crazy: true, crazyMaxKph: 150 });
+  assert.strictEqual(sim.crazyMaxKph, 150);
+  sim.setHandle(4);
+  let t = 0;
+  let sawDecay = false;
+  while (t < 360 && !sim.completed) {
+    sim.update(0.1);
+    t += 0.1;
+    if (sim.peakDecay < 0.999) sawDecay = true;
+  }
+  assert(sim.stats.maxSpeedKph > 120, 'should冲高 over 120 km/h, got ' + sim.stats.maxSpeedKph.toFixed(1));
+  assert(sim.stats.maxSpeedKph <= 150.05, 'must not exceed 150, got ' + sim.stats.maxSpeedKph.toFixed(1));
+  assert(sawDecay, 'traction performance should decay near peak speed');
+  assert(sim.peakDecay <= 1 && sim.peakDecay >= 0.05);
+});
+test('冲高速度输入被夹在 80–200，且速度表量程跟随', () => {
+  const svc = Core.makeService('pm', 'small', 1);
+  const low = new Core.Simulator(svc, { crazy: true, crazyMaxKph: 10 });
+  assert.strictEqual(low.crazyMaxKph, 80);
+  assert.strictEqual(low.getStatus().gaugeMaxKph, 80);
+  const high = new Core.Simulator(svc, { crazy: true, crazyMaxKph: 999 });
+  assert.strictEqual(high.crazyMaxKph, 200);
+  assert.strictEqual(high.getStatus().gaugeMaxKph, 200);
+  const normal = new Core.Simulator(svc, {});
+  assert.strictEqual(normal.getStatus().gaugeMaxKph, Core.VEHICLE.maxSpeedKph);
+  assert.strictEqual(normal.getStatus().crazyMaxKph, 120);
+});
+
 console.log('\n' + passed + ' tests passed.');
